@@ -92,7 +92,7 @@ export interface VhsysSincronizacao {
   status: 'analisando' | 'pronto' | 'confirmando' | 'concluido' | 'falhou'
   iniciado_em: string
   concluido_em: string | null
-  resumo: Record<string, number>
+  resumo: Record<string, unknown>
   erro_sanitizado: string | null
 }
 
