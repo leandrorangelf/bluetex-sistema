@@ -286,6 +286,105 @@ ALTER TABLE btx_ajustes_estoque ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "btx_admin_all_aj" ON btx_ajustes_estoque FOR ALL USING (btx_get_my_role()='admin');
 CREATE POLICY "btx_unidade_aj" ON btx_ajustes_estoque FOR ALL USING (btx_get_my_role()='unidade' AND unidade=btx_get_my_unidade());
 
+-- ------------------------------------------------------------
+-- Integração VHSYS · rastreio nas entidades finais
+-- ------------------------------------------------------------
+ALTER TABLE btx_clientes ADD COLUMN IF NOT EXISTS origem_sistema TEXT NOT NULL DEFAULT 'manual'
+  CHECK (origem_sistema IN ('manual','vhsys'));
+ALTER TABLE btx_clientes ADD COLUMN IF NOT EXISTS vhsys_id TEXT;
+ALTER TABLE btx_clientes ADD COLUMN IF NOT EXISTS vhsys_synced_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS btx_clientes_vhsys_uidx
+  ON btx_clientes(unidade, vhsys_id) WHERE vhsys_id IS NOT NULL;
+
+ALTER TABLE btx_fornecedores ADD COLUMN IF NOT EXISTS origem_sistema TEXT NOT NULL DEFAULT 'manual'
+  CHECK (origem_sistema IN ('manual','vhsys'));
+ALTER TABLE btx_fornecedores ADD COLUMN IF NOT EXISTS vhsys_id TEXT;
+ALTER TABLE btx_fornecedores ADD COLUMN IF NOT EXISTS vhsys_synced_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS btx_fornecedores_vhsys_uidx
+  ON btx_fornecedores(unidade, vhsys_id) WHERE vhsys_id IS NOT NULL;
+
+ALTER TABLE btx_produtos ADD COLUMN IF NOT EXISTS origem_sistema TEXT NOT NULL DEFAULT 'manual'
+  CHECK (origem_sistema IN ('manual','vhsys'));
+ALTER TABLE btx_produtos ADD COLUMN IF NOT EXISTS vhsys_id_mg TEXT;
+ALTER TABLE btx_produtos ADD COLUMN IF NOT EXISTS vhsys_synced_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS btx_produtos_vhsys_mg_uidx
+  ON btx_produtos(vhsys_id_mg) WHERE vhsys_id_mg IS NOT NULL;
+
+ALTER TABLE btx_vendas ADD COLUMN IF NOT EXISTS origem_sistema TEXT NOT NULL DEFAULT 'manual'
+  CHECK (origem_sistema IN ('manual','vhsys'));
+ALTER TABLE btx_vendas ADD COLUMN IF NOT EXISTS vhsys_id TEXT;
+ALTER TABLE btx_vendas ADD COLUMN IF NOT EXISTS vhsys_synced_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS btx_vendas_vhsys_uidx
+  ON btx_vendas(unidade, vhsys_id) WHERE vhsys_id IS NOT NULL;
+
+ALTER TABLE btx_compras ADD COLUMN IF NOT EXISTS origem_sistema TEXT NOT NULL DEFAULT 'manual'
+  CHECK (origem_sistema IN ('manual','vhsys'));
+ALTER TABLE btx_compras ADD COLUMN IF NOT EXISTS vhsys_id TEXT;
+ALTER TABLE btx_compras ADD COLUMN IF NOT EXISTS vhsys_synced_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS btx_compras_vhsys_uidx
+  ON btx_compras(unidade, vhsys_id) WHERE vhsys_id IS NOT NULL;
+
+ALTER TABLE btx_parcelas ADD COLUMN IF NOT EXISTS origem_sistema TEXT NOT NULL DEFAULT 'manual'
+  CHECK (origem_sistema IN ('manual','vhsys'));
+ALTER TABLE btx_parcelas ADD COLUMN IF NOT EXISTS vhsys_id TEXT;
+ALTER TABLE btx_parcelas ADD COLUMN IF NOT EXISTS vhsys_synced_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS btx_parcelas_vhsys_uidx
+  ON btx_parcelas(unidade, tipo, vhsys_id) WHERE vhsys_id IS NOT NULL;
+
+-- ------------------------------------------------------------
+-- Integração VHSYS · análise, auditoria e saldo bancário
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS btx_vhsys_sincronizacoes (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  unidade TEXT NOT NULL CHECK (unidade = 'NEW BLUETEX MG'),
+  marco_zero DATE NOT NULL DEFAULT '2026-07-01',
+  status TEXT NOT NULL CHECK (status IN ('analisando','pronto','confirmando','concluido','falhou')),
+  iniciado_por UUID NOT NULL REFERENCES auth.users(id),
+  confirmado_por UUID REFERENCES auth.users(id),
+  iniciado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  concluido_em TIMESTAMPTZ,
+  resumo JSONB NOT NULL DEFAULT '{}'::jsonb,
+  erro_sanitizado TEXT
+);
+
+CREATE TABLE IF NOT EXISTS btx_vhsys_sincronizacao_itens (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  sincronizacao_id UUID NOT NULL REFERENCES btx_vhsys_sincronizacoes(id) ON DELETE CASCADE,
+  dominio TEXT NOT NULL CHECK (dominio IN ('vendas','compras','receber','pagar','estoque','bancos')),
+  vhsys_id TEXT NOT NULL,
+  classificacao TEXT NOT NULL CHECK (classificacao IN
+    ('novo','ja_vinculado','correspondencia_exata','possivel_duplicidade','divergente','ignorado','erro')),
+  decisao TEXT CHECK (decisao IN ('vincular','importar','ignorar')),
+  local_id UUID,
+  dados_normalizados JSONB NOT NULL,
+  erro_sanitizado TEXT,
+  aplicado_em TIMESTAMPTZ,
+  UNIQUE(sincronizacao_id, dominio, vhsys_id)
+);
+
+CREATE TABLE IF NOT EXISTS btx_vhsys_saldos_bancarios (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  unidade TEXT NOT NULL CHECK (unidade = 'NEW BLUETEX MG'),
+  vhsys_banco_id TEXT NOT NULL,
+  numero_banco TEXT NOT NULL,
+  nome_banco TEXT NOT NULL,
+  saldo_atual NUMERIC(14,2) NOT NULL,
+  consultado_em TIMESTAMPTZ NOT NULL,
+  sincronizacao_id UUID NOT NULL REFERENCES btx_vhsys_sincronizacoes(id),
+  UNIQUE(sincronizacao_id, vhsys_banco_id)
+);
+
+ALTER TABLE btx_vhsys_sincronizacoes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE btx_vhsys_sincronizacao_itens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE btx_vhsys_saldos_bancarios ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "btx_admin_vhsys_sync" ON btx_vhsys_sincronizacoes
+  FOR ALL USING (btx_get_my_role()='admin') WITH CHECK (btx_get_my_role()='admin');
+CREATE POLICY "btx_admin_vhsys_items" ON btx_vhsys_sincronizacao_itens
+  FOR ALL USING (btx_get_my_role()='admin') WITH CHECK (btx_get_my_role()='admin');
+CREATE POLICY "btx_admin_vhsys_saldos" ON btx_vhsys_saldos_bancarios
+  FOR ALL USING (btx_get_my_role()='admin') WITH CHECK (btx_get_my_role()='admin');
+
 -- ============================================================
 -- FIM DO SCHEMA
 -- ============================================================
