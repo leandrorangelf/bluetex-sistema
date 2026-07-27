@@ -20,6 +20,7 @@ const NAV = [
   { href: '/parcelas-pagar', label: 'Parcelas a Pagar' },
   { href: '/parcelas-receber', label: 'Parcelas a Receber' },
   { href: '/caixa', label: 'Caixa Mensal' },
+  { href: '/integracoes/vhsys', label: 'Integração VHSYS' },
   { section: 'Análise' },
   { href: '/relatorios', label: 'Relatórios' },
 ]
