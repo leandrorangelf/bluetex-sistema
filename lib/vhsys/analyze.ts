@@ -48,6 +48,11 @@ export function buildAnalysisItems(
 
     for (const item of result.items) {
       const reconciled = reconcileItem(item, candidateMap[result.domain] ?? [])
+      const isClosedHistoricalTitle =
+        (result.domain === 'receber' || result.domain === 'pagar')
+        && item.data.liquidado === true
+        && reconciled.classification === 'novo'
+      if (isClosedHistoricalTitle) continue
       let decision: AnalysisRow['decisao'] = null
       if (reconciled.classification === 'novo') {
         decision = result.domain === 'bancos' && bankCount > 1 ? null : 'importar'

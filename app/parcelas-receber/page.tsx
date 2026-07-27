@@ -7,6 +7,7 @@ import { formatMoeda, formatData, hoje } from '@/lib/utils'
 import Modal from '@/components/Modal'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import type { Parcela } from '@/types'
+import { isVhsysManaged } from '@/lib/vhsys/read-only'
 
 export default function ParcelasReceberPage() {
   const { unidadeAtiva } = useAuth()
@@ -33,11 +34,13 @@ export default function ParcelasReceberPage() {
   }
 
   async function marcarRecebido(r: Parcela) {
+    if (isVhsysManaged(r)) return
     await sb.from('btx_parcelas').update({ status: 'pago', data_pagamento: hoje() }).eq('id', r.id)
     load()
   }
 
   function openEdit(r: Parcela) {
+    if (isVhsysManaged(r)) return
     setEditRow(r)
     setFormEdit({ vencimento: r.vencimento, valor: r.valor, numero_boleto: r.numero_boleto ?? '', data_pagamento: r.data_pagamento ?? '', observacoes: r.observacoes ?? '', status: r.status })
     setModal(true)
@@ -45,6 +48,7 @@ export default function ParcelasReceberPage() {
 
   async function saveEdit() {
     if (!editRow) return
+    if (isVhsysManaged(editRow)) return
     setSaving(true)
     await sb.from('btx_parcelas').update({
       vencimento: formEdit.vencimento, valor: formEdit.valor,
@@ -57,6 +61,7 @@ export default function ParcelasReceberPage() {
   }
 
   async function remove(id: string) {
+    if (isVhsysManaged(rows.find(r => r.id === id) ?? {})) return
     setSaving(true)
     await sb.from('btx_parcelas').update({ ativo: false }).eq('id', id)
     setSaving(false); setConfirm(null); load()
@@ -90,7 +95,7 @@ export default function ParcelasReceberPage() {
                   <td className="mono" style={vencida ? { color: 'var(--amber)', fontWeight: 600 } : {}}>{formatData(r.vencimento)}</td>
                   <td className="mono">#{r.numero_parcela}</td>
                   <td className="mono" style={{ fontWeight: 600 }}>{formatMoeda(r.valor)}</td>
-                  <td className="mono">{r.numero_boleto ?? '—'}</td>
+                  <td className="mono">{r.numero_boleto ?? '—'} {isVhsysManaged(r) && <span className="badge badge-purple">VHSYS</span>}</td>
                   <td>
                     <span className={`badge ${r.status === 'pago' ? 'badge-green' : r.status === 'cancelado' ? 'badge-gray' : vencida ? 'badge-amber' : 'badge-amber'}`}>
                       {r.status === 'pago' ? 'Recebido' : r.status === 'cancelado' ? 'Cancelado' : vencida ? 'Vencida' : 'Pendente'}
@@ -98,9 +103,11 @@ export default function ParcelasReceberPage() {
                   </td>
                   <td className="mono">{formatData(r.data_pagamento)}</td>
                   <td style={{ display: 'flex', gap: 4 }}>
-                    {r.status === 'pendente' && <button className="btn btn-primary btn-sm" onClick={() => marcarRecebido(r)}>✓ Recebido</button>}
-                    <button className="btn btn-secondary btn-sm" onClick={() => openEdit(r)}>Editar</button>
-                    <button className="btn btn-danger btn-sm" onClick={() => setConfirm(r.id)}>×</button>
+                    {isVhsysManaged(r) ? <span className="text-muted">Gerenciado pelo VHSYS</span> : <>
+                      {r.status === 'pendente' && <button className="btn btn-primary btn-sm" onClick={() => marcarRecebido(r)}>✓ Recebido</button>}
+                      <button className="btn btn-secondary btn-sm" onClick={() => openEdit(r)}>Editar</button>
+                      <button className="btn btn-danger btn-sm" onClick={() => setConfirm(r.id)}>×</button>
+                    </>}
                   </td>
                 </tr>
               )

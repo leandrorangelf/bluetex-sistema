@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase'
 import { formatMoeda, getMesAnoLabel, carteirasParaCaixas, mesAtual, anoAtual } from '@/lib/utils'
 import type { Produto, Unidade } from '@/types'
 import { UNIDADES } from '@/types'
+import { stockWithSnapshot } from '@/lib/finance/projection'
 
 interface EstoqueRow { produto: Produto; inicial: number; comprado: number; vendido: number; ajuste: number; final: number }
 
@@ -32,13 +33,14 @@ export default function RelatoriosPage() {
     const ultimoDia = new Date(ano, mes, 0).getDate()
     const mesEnd = `${ano}-${String(mes).padStart(2,'0')}-${String(ultimoDia).padStart(2,'0')}`
 
-    const [{ data: prods }, { data: estInit }, { data: comprasNFs }, { data: vendasNFs }, { data: ajustes }, { data: despesas }] = await Promise.all([
+    const [{ data: prods }, { data: estInit }, { data: comprasNFs }, { data: vendasNFs }, { data: ajustes }, { data: despesas }, { data: snapshots }] = await Promise.all([
       sb.from('btx_produtos').select('*').eq('ativo', true).order('nome'),
       sb.from('btx_estoque_inicial').select('*').eq('unidade', unidade).eq('mes', mes).eq('ano', ano),
       sb.from('btx_compras').select('id, valor_total, itens:btx_compras_itens(produto_id, qtd_carteiras)').eq('unidade', unidade).eq('ativo', true).gte('data_compra', mesStart).lte('data_compra', mesEnd),
       sb.from('btx_vendas').select('id, valor_total, itens:btx_vendas_itens(produto_id, qtd_carteiras)').eq('unidade', unidade).eq('ativo', true).gte('data_venda', mesStart).lte('data_venda', mesEnd),
       sb.from('btx_ajustes_estoque').select('produto_id, qtd_carteiras').eq('unidade', unidade).eq('ativo', true).eq('mes', mes).eq('ano', ano),
       sb.from('btx_despesas').select('valor_total').eq('unidade', unidade).eq('ativo', true).gte('data_despesa', mesStart).lte('data_despesa', mesEnd),
+      sb.from('btx_vhsys_estoque_atual').select('produto_id, quantidade_atual, consultado_em').eq('unidade', unidade).order('consultado_em', { ascending: false }),
     ])
 
     type CompraItemRow = { produto_id: string; qtd_carteiras: number }
@@ -49,12 +51,17 @@ export default function RelatoriosPage() {
     const comprasItens: CompraItemRow[] = (comprasNFs ?? [] as ComprasNFRow[]).flatMap((c: ComprasNFRow) => c.itens ?? [])
     const vendasItens: VendaItemRow[] = (vendasNFs ?? [] as VendasNFRow[]).flatMap((v: VendasNFRow) => v.itens ?? [])
 
+    const snapshotAtual = new Map<string, number>()
+    ;(snapshots ?? []).forEach((item: { produto_id: string; quantidade_atual: number }) => {
+      if (!snapshotAtual.has(item.produto_id)) snapshotAtual.set(item.produto_id, Number(item.quantidade_atual))
+    })
+
     const rows: EstoqueRow[] = (prods ?? []).map((p: Produto) => {
       const ei = (estInit ?? []).find((e: { produto_id: string }) => e.produto_id === p.id)?.qtd_carteiras ?? 0
       const comp = comprasItens.filter(c => c.produto_id === p.id).reduce((a, c) => a + c.qtd_carteiras, 0)
       const vend = vendasItens.filter(v => v.produto_id === p.id).reduce((a, v) => a + v.qtd_carteiras, 0)
       const aj = (ajustes ?? []).filter((a: { produto_id: string }) => a.produto_id === p.id).reduce((a: number, x: { qtd_carteiras: number }) => a + x.qtd_carteiras, 0)
-      return { produto: p, inicial: ei, comprado: comp, vendido: vend, ajuste: aj, final: ei + comp - vend + aj }
+      return { produto: p, inicial: ei, comprado: comp, vendido: vend, ajuste: aj, final: stockWithSnapshot(ei + comp - vend + aj, snapshotAtual.get(p.id)) }
     })
 
     setEstoqueRows(rows)

@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth-context'
 import { formatMoeda, getMesAnoLabel, mesAtual, anoAtual, formatData } from '@/lib/utils'
 import type { Unidade } from '@/types'
+import { stockWithSnapshot } from '@/lib/finance/projection'
 
 const UNIDADES: Unidade[] = ['NEW BLUETEX MG', 'NEW BLUETEX SC', 'NEW BLUETEX AM']
 const UNIDADE_SHORT: Record<string, string> = {
@@ -66,7 +67,7 @@ export default function DashboardPage() {
     const dataInicio = `${ano}-${mesStr}-01`
     const dataFim = `${ano}-${mesStr}-${String(ultimoDia).padStart(2, '0')}`
 
-    const [caixaRes, parcelasPagasRes, parcelasRes] = await Promise.all([
+    const [caixaRes, parcelasPagasRes, parcelasRes, bancoRes] = await Promise.all([
       sb.from('btx_caixa_mensal')
         .select('saldo_inicial')
         .eq('unidade', unidade)
@@ -87,6 +88,15 @@ export default function DashboardPage() {
         .eq('unidade', unidade)
         .eq('ativo', true)
         .neq('status', 'cancelado'),
+
+      unidade === 'NEW BLUETEX MG'
+        ? sb.from('btx_vhsys_saldos_bancarios')
+            .select('saldo_atual')
+            .eq('unidade', unidade)
+            .order('consultado_em', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
     ])
 
     const saldoInicial = caixaRes.data?.saldo_inicial ?? 0
@@ -105,7 +115,8 @@ export default function DashboardPage() {
     const aPagar = parc.filter(p => p.tipo === 'pagar' && p.status === 'pendente').reduce((s, p) => s + Number(p.valor), 0)
     const parcelasVencidas = parc.filter(p => p.status === 'pendente' && p.vencimento < hoje).length
 
-    return { caixa: saldoInicial + entradas - saidas, entradas, saidas, aReceber, aPagar, parcelasVencidas }
+    const caixaCalculado = saldoInicial + entradas - saidas
+    return { caixa: bancoRes.data?.saldo_atual == null ? caixaCalculado : Number(bancoRes.data.saldo_atual), entradas, saidas, aReceber, aPagar, parcelasVencidas }
   }
 
   async function carregarParcelas(unidade: string | null) {
@@ -116,7 +127,7 @@ export default function DashboardPage() {
   }
 
   async function carregarEstoque(unidade: string | null) {
-    const [produtosRes, estoqueInicialRes, comprasRes, vendasRes, ajustesRes] = await Promise.all([
+    const [produtosRes, estoqueInicialRes, comprasRes, vendasRes, ajustesRes, snapshotRes] = await Promise.all([
       sb.from('btx_produtos')
         .select('id,nome,carteiras_por_caixa')
         .eq('ativo', true)
@@ -158,6 +169,11 @@ export default function DashboardPage() {
         if (unidade) q = q.eq('unidade', unidade)
         return q
       })(),
+
+      sb.from('btx_vhsys_estoque_atual')
+        .select('produto_id,quantidade_atual,consultado_em')
+        .eq('unidade', 'NEW BLUETEX MG')
+        .order('consultado_em', { ascending: false }),
     ])
 
     const produtos = produtosRes.data ?? []
@@ -200,10 +216,21 @@ export default function DashboardPage() {
       estoqueMap[k] = (estoqueMap[k] ?? 0) + Number(a.qtd_carteiras)
     })
 
+    const snapshots = new Map<string, number>()
+    if (!unidade || unidade === 'NEW BLUETEX MG') {
+      ;(snapshotRes.data ?? []).forEach((item: { produto_id: string; quantidade_atual: number }) => {
+        if (!snapshots.has(item.produto_id)) snapshots.set(item.produto_id, Number(item.quantidade_atual))
+      })
+    }
+
     setEstoque(produtos.map(p => {
-      const qtd = Object.entries(estoqueMap)
+      const qtdCalculada = Object.entries(estoqueMap)
         .filter(([k]) => k.endsWith(`::${p.id}`))
         .reduce((s, [, v]) => s + v, 0)
+      const mgCalculado = estoqueMap[key('NEW BLUETEX MG', p.id)] ?? 0
+      const qtd = stockWithSnapshot(qtdCalculada, snapshots.has(p.id)
+        ? qtdCalculada - mgCalculado + snapshots.get(p.id)!
+        : null)
 
       return {
         produto: p.nome,

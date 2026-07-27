@@ -8,6 +8,7 @@ import Modal from '@/components/Modal'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import ParcelasEditor, { type ParcelaForm } from '@/components/ParcelasEditor'
 import type { Compra, Fornecedor, Produto } from '@/types'
+import { isVhsysManaged } from '@/lib/vhsys/read-only'
 
 interface ItemForm { produto_id: string; qtd_carteiras: number; valor: number }
 const EMPTY_ITEM: ItemForm = { produto_id: '', qtd_carteiras: 0, valor: 0 }
@@ -55,6 +56,7 @@ export default function ComprasPage() {
   function openNew() { setForm(EMPTY); setItens([{ ...EMPTY_ITEM }]); setParcelas([]); setEditId(null); setErr(''); setModal(true) }
 
   async function openEdit(r: Compra) {
+    if (isVhsysManaged(r)) return
     setForm({ fornecedor_id: r.fornecedor_id ?? '', data_compra: r.data_compra, numero_nf: r.numero_nf ?? '', valor_st: (r as unknown as { valor_st?: number }).valor_st ?? 0, observacoes: r.observacoes ?? '' })
     const { data: its } = await sb.from('btx_compras_itens').select('*').eq('compra_id', r.id)
     setItens(its && its.length > 0 ? its.map((i: { produto_id: string; qtd_carteiras: number; valor: number }) => ({ produto_id: i.produto_id, qtd_carteiras: i.qtd_carteiras, valor: i.valor })) : [{ ...EMPTY_ITEM }])
@@ -86,6 +88,7 @@ export default function ComprasPage() {
   }
 
   async function remove(id: string) {
+    if (isVhsysManaged(rows.find(r => r.id === id) ?? {})) return
     setSaving(true)
     await sb.from('btx_compras').update({ ativo: false }).eq('id', id)
     await sb.from('btx_parcelas').update({ ativo: false }).eq('origem_id', id)
@@ -107,14 +110,16 @@ export default function ComprasPage() {
             : rows.map(r => (
               <tr key={r.id}>
                 <td className="mono">{formatData(r.data_compra)}</td>
-                <td className="mono">{r.numero_nf ?? '—'}</td>
+                <td className="mono">{r.numero_nf ?? '—'} {isVhsysManaged(r) && <span className="badge badge-purple">VHSYS</span>}</td>
                 <td>{(r.fornecedor as unknown as { nome: string })?.nome ?? '—'}</td>
                 <td style={{ fontSize: 11 }}>{((r.itens as unknown as { produto: { nome: string }; qtd_carteiras: number }[]) ?? []).map((it, i) => <div key={i}>{it.produto?.nome} — {it.qtd_carteiras} cart.</div>)}</td>
                 <td className="mono">{formatMoeda((r as unknown as { valor_st?: number }).valor_st ?? 0)}</td>
                 <td className="mono">{formatMoeda(r.valor_total)}</td>
                 <td style={{ display: 'flex', gap: 6 }}>
-                  <button className="btn btn-secondary btn-sm" onClick={() => openEdit(r)}>Editar</button>
-                  <button className="btn btn-danger btn-sm" onClick={() => setConfirm(r.id)}>Excluir</button>
+                  {isVhsysManaged(r) ? <span className="text-muted">Gerenciado pelo VHSYS</span> : <>
+                    <button className="btn btn-secondary btn-sm" onClick={() => openEdit(r)}>Editar</button>
+                    <button className="btn btn-danger btn-sm" onClick={() => setConfirm(r.id)}>Excluir</button>
+                  </>}
                 </td>
               </tr>
             ))}

@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase'
 import { formatMoeda, getMesAnoLabel, mesAtual, anoAtual } from '@/lib/utils'
 import type { Unidade } from '@/types'
 import { UNIDADES } from '@/types'
+import { projectedBalance } from '@/lib/finance/projection'
 
 export default function CaixaPage() {
   const { profile, unidadeAtiva } = useAuth()
@@ -19,6 +20,10 @@ export default function CaixaPage() {
   const [pago, setPago] = useState(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [saldoSantander, setSaldoSantander] = useState<number | null>(null)
+  const [abertoReceber, setAbertoReceber] = useState(0)
+  const [abertoPagar, setAbertoPagar] = useState(0)
+  const [saldoConsultadoEm, setSaldoConsultadoEm] = useState<string | null>(null)
   const sb = createClient()
   const isAdmin = profile?.role === 'admin'
 
@@ -34,18 +39,28 @@ export default function CaixaPage() {
     const mesStart = `${ano}-${mesStr}-01`
     const mesEnd = `${ano}-${mesStr}-${String(ultimoDia).padStart(2, '0')}`
 
-    const [{ data: cx }, { data: pp }, { data: pr }] = await Promise.all([
+    const [{ data: cx }, { data: pp }, { data: pr }, banco, receberAberto, pagarAberto] = await Promise.all([
       sb.from('btx_caixa_mensal').select('*').eq('unidade', unidade).eq('mes', mes).eq('ano', ano).maybeSingle(),
       sb.from('btx_parcelas').select('valor').eq('unidade', unidade).eq('tipo','pagar').eq('status','pago').eq('ativo',true)
         .gte('data_pagamento', mesStart).lte('data_pagamento', mesEnd),
       sb.from('btx_parcelas').select('valor').eq('unidade', unidade).eq('tipo','receber').eq('status','pago').eq('ativo',true)
         .gte('data_pagamento', mesStart).lte('data_pagamento', mesEnd),
+      unidade === 'NEW BLUETEX MG'
+        ? sb.from('btx_vhsys_saldos_bancarios').select('saldo_atual,consultado_em').eq('unidade', unidade)
+          .order('consultado_em', { ascending: false }).limit(1).maybeSingle()
+        : Promise.resolve({ data: null }),
+      sb.from('btx_parcelas').select('valor').eq('unidade', unidade).eq('tipo','receber').eq('status','pendente').eq('ativo',true),
+      sb.from('btx_parcelas').select('valor').eq('unidade', unidade).eq('tipo','pagar').eq('status','pendente').eq('ativo',true),
     ])
 
     const si = cx?.saldo_inicial ?? 0
     setSaldoInicial(si); setSaldoEdit(si)
     setPago((pp ?? []).reduce((a: number, r: { valor: number }) => a + Number(r.valor), 0))
     setRecebido((pr ?? []).reduce((a: number, r: { valor: number }) => a + Number(r.valor), 0))
+    setSaldoSantander(banco.data ? Number(banco.data.saldo_atual) : null)
+    setSaldoConsultadoEm(banco.data?.consultado_em ?? null)
+    setAbertoReceber((receberAberto.data ?? []).reduce((a: number, r: { valor: number }) => a + Number(r.valor), 0))
+    setAbertoPagar((pagarAberto.data ?? []).reduce((a: number, r: { valor: number }) => a + Number(r.valor), 0))
     setLoading(false)
   }
 
@@ -68,6 +83,7 @@ export default function CaixaPage() {
   }
 
   const saldoFinal = saldoInicial + recebido - pago
+  const saldoProjetado = projectedBalance(saldoSantander ?? 0, abertoReceber, abertoPagar)
 
   return (
     <div>
@@ -92,7 +108,39 @@ export default function CaixaPage() {
       ) : loading ? (
         <div className="text-muted">Carregando...</div>
       ) : (
-        <div style={{ maxWidth: 480 }}>
+        <div style={{ maxWidth: 680, display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {unidade === 'NEW BLUETEX MG' && (
+            <div className="card">
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 20, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)' }}>
+                Posição atual VHSYS · Santander
+              </div>
+              {saldoSantander === null ? (
+                <div className="alert alert-amber">Sincronize o VHSYS para carregar o saldo atual do Santander.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
+                    <span>Saldo atual Santander</span>
+                    <strong className="mono">{formatMoeda(saldoSantander)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
+                    <span className="text-green">+ Contas a receber em aberto</span>
+                    <strong className="mono text-green">{formatMoeda(abertoReceber)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+                    <span className="text-red">− Contas a pagar em aberto</span>
+                    <strong className="mono text-red">{formatMoeda(abertoPagar)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0' }}>
+                    <span style={{ fontWeight: 700 }}>Saldo projetado</span>
+                    <strong className="mono" style={{ fontSize: 20, color: saldoProjetado >= 0 ? 'var(--green)' : 'var(--red)' }}>{formatMoeda(saldoProjetado)}</strong>
+                  </div>
+                  <small className="text-muted">
+                    Saldo consultado em {saldoConsultadoEm ? new Date(saldoConsultadoEm).toLocaleString('pt-BR') : '—'}
+                  </small>
+                </div>
+              )}
+            </div>
+          )}
           <div className="card">
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 20, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)' }}>
               {unidade} · {getMesAnoLabel(mes, ano)}

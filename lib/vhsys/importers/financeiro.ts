@@ -5,9 +5,9 @@ import type { ImportedItem } from './shared'
 export async function importReceber(client: VhsysClient): Promise<ImportedItem[]> {
   const rows = await client.list<Record<string, unknown>>('/contas-receber')
 
-  return rows
-    .filter((row) => includeAccount(row.liquidado_rec))
-    .map((row) => ({
+  return rows.map((row) => {
+    const aberto = includeAccount(row.liquidado_rec)
+    return {
       domain: 'receber',
       externalId: String(row.id_conta_rec),
       data: {
@@ -19,18 +19,20 @@ export async function importReceber(client: VhsysClient): Promise<ImportedItem[]
         vencimento: isoDate(row.vencimento_rec),
         valor_total: money(row.valor_rec),
         valor_pago: money(row.valor_pago),
-        status: 'pendente',
+        status: aberto ? 'pendente' : 'pago',
+        liquidado: !aberto,
         observacoes: String(row.observacoes_rec ?? ''),
       },
-    }))
+    }
+  })
 }
 
 export async function importPagar(client: VhsysClient): Promise<ImportedItem[]> {
   const rows = await client.list<Record<string, unknown>>('/contas-pagar')
 
-  return rows
-    .filter((row) => includeAccount(row.liquidado_pag))
-    .map((row) => ({
+  return rows.map((row) => {
+    const aberto = includeAccount(row.liquidado_pag)
+    return {
       domain: 'pagar',
       externalId: String(row.id_conta_pag),
       data: {
@@ -42,8 +44,10 @@ export async function importPagar(client: VhsysClient): Promise<ImportedItem[]> 
         vencimento: isoDate(row.vencimento_pag),
         valor_total: money(row.valor_pag),
         valor_pago: money(row.valor_pago),
-        status: 'pendente',
+        status: aberto ? 'pendente' : 'pago',
+        liquidado: !aberto,
         observacoes: String(row.observacoes_pag ?? ''),
       },
-    }))
+    }
+  })
 }

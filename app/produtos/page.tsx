@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase'
 import Modal from '@/components/Modal'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import type { Produto } from '@/types'
+import { isVhsysManaged } from '@/lib/vhsys/read-only'
 
 const EMPTY = { nome: '', carteiras_por_caixa: 480 }
 
@@ -32,7 +33,10 @@ export default function ProdutosPage() {
   }
 
   function openNew() { setForm(EMPTY); setEditId(null); setErr(''); setModal(true) }
-  function openEdit(r: Produto) { setForm({ nome: r.nome, carteiras_por_caixa: r.carteiras_por_caixa }); setEditId(r.id); setErr(''); setModal(true) }
+  function openEdit(r: Produto) {
+    if (isVhsysManaged(r)) return
+    setForm({ nome: r.nome, carteiras_por_caixa: r.carteiras_por_caixa }); setEditId(r.id); setErr(''); setModal(true)
+  }
 
   async function save() {
     if (!form.nome.trim()) return setErr('Nome é obrigatório.')
@@ -46,6 +50,7 @@ export default function ProdutosPage() {
   }
 
   async function remove(id: string) {
+    if (isVhsysManaged(rows.find(r => r.id === id) ?? {})) return
     setSaving(true)
     await sb.from('btx_produtos').update({ ativo: false }).eq('id', id)
     setSaving(false); setConfirm(null); load()
@@ -68,12 +73,14 @@ export default function ProdutosPage() {
               <tr><td colSpan={3} className="empty-state">Nenhum produto cadastrado.</td></tr>
             ) : rows.map(r => (
               <tr key={r.id}>
-                <td style={{ fontWeight: 500 }}>{r.nome}</td>
+                <td style={{ fontWeight: 500 }}>{r.nome} {isVhsysManaged(r) && <span className="badge badge-purple">VHSYS</span>}</td>
                 <td className="mono">{r.carteiras_por_caixa}</td>
                 {isAdmin && (
                   <td style={{ display: 'flex', gap: 6 }}>
-                    <button className="btn btn-secondary btn-sm" onClick={() => openEdit(r)}>Editar</button>
-                    <button className="btn btn-danger btn-sm" onClick={() => setConfirm(r.id)}>Excluir</button>
+                    {isVhsysManaged(r) ? <span className="text-muted">Gerenciado pelo VHSYS</span> : <>
+                      <button className="btn btn-secondary btn-sm" onClick={() => openEdit(r)}>Editar</button>
+                      <button className="btn btn-danger btn-sm" onClick={() => setConfirm(r.id)}>Excluir</button>
+                    </>}
                   </td>
                 )}
               </tr>

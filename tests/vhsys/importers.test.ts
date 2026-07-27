@@ -45,7 +45,7 @@ describe('importadores VHSYS', () => {
     }])
   })
 
-  it('mantém somente títulos em aberto', async () => {
+  it('mantém abertos e marca liquidados para atualizar vínculos existentes', async () => {
     const client = {
       list: vi.fn().mockResolvedValue([
         { id_conta_rec: 1, liquidado_rec: 'Nao', valor_rec: '100.00' },
@@ -56,7 +56,9 @@ describe('importadores VHSYS', () => {
 
     const result = await importReceber(client as never)
 
-    expect(result.map(item => item.externalId)).toEqual(['1'])
+    expect(result).toHaveLength(2)
+    expect(result[0].data).toEqual(expect.objectContaining({ status: 'pendente', liquidado: false }))
+    expect(result[1].data).toEqual(expect.objectContaining({ status: 'pago', liquidado: true }))
   })
 
   it('retorna somente contas Santander ativas', async () => {

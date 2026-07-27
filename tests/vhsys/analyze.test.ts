@@ -47,4 +47,32 @@ describe('buildAnalysisItems', () => {
       erro_sanitizado: 'VHSYS_HTTP_403',
     })])
   })
+
+  it('ignora título histórico pago, mas atualiza o pago já vinculado', () => {
+    const rows = buildAnalysisItems([{
+      domain: 'receber',
+      error: null,
+      items: [
+        { domain: 'receber', externalId: 'antigo', data: { liquidado: true } },
+        { domain: 'receber', externalId: 'vinculado', data: { liquidado: true } },
+      ],
+    }], {
+      receber: [{
+        id: 'local',
+        vhsys_id: 'vinculado',
+        numero_documento: null,
+        documento_pessoa: null,
+        data: null,
+        pessoa_nome: null,
+        valor_total: 0,
+      }],
+    })
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toEqual(expect.objectContaining({
+      vhsys_id: 'vinculado',
+      classificacao: 'ja_vinculado',
+      decisao: 'vincular',
+    }))
+  })
 })
